@@ -15,6 +15,8 @@
 
   function analyse(doc) {
     doc.querySelectorAll('script, style, noscript').forEach((n) => n.remove());
+    // Empfänger/Adresse nie ausgeben
+    doc.querySelectorAll('.yohtmlc-recipient, [class*="recipient"], [class*="address"], .insert-encrypted-trigger-text').forEach((n) => { n.textContent = 'ADRESSE'; });
     const counts = Object.fromEntries(sels.map((s) => [s, doc.querySelectorAll(s).length]));
     const body = clean(doc.body?.textContent);
     const firstCard = doc.querySelector('.order-card, .js-order-card, .a-box-group.order, div.order');
