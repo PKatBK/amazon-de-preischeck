@@ -12,14 +12,48 @@ let controller = null;
 const send = (msg) => chrome.runtime.sendMessage({ source: 'offscreen', ...msg }).catch(() => {});
 const log = createLogger((entry) => send({ type: 'log', entry }));
 
+// Render-Anfragen: Ergebnis kommt als eigene Nachricht (renderResult) zurück. So hängt nichts an einem
+// offenen Antwortkanal, der beim Neustart des Service Workers verloren ginge.
+const RENDER_WAIT_MS = 60000;
+const pendingRenders = new Map();
+let renderSeq = 0;
+
+function requestRender(url) {
+  const requestId = `r${Date.now()}-${++renderSeq}`;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingRenders.delete(requestId);
+      reject(new Error(`keine Antwort nach ${RENDER_WAIT_MS / 1000} s`));
+    }, RENDER_WAIT_MS);
+    pendingRenders.set(requestId, { resolve, reject, timer });
+    chrome.runtime.sendMessage({ source: 'offscreen', type: 'renderPage', url, requestId }).then((ack) => {
+      if (!ack?.accepted) log.debug('Render-Anfrage ohne Bestätigung gesendet (Service Worker startet ggf. neu)', { requestId });
+    }).catch((e) => log.debug(`Render-Anfrage: ${e.message}`, { requestId }));
+  });
+}
+
+function settleRender(msg) {
+  const p = pendingRenders.get(msg.requestId);
+  if (!p) return;
+  clearTimeout(p.timer);
+  pendingRenders.delete(msg.requestId);
+  if (msg.ok) p.resolve(msg);
+  else p.reject(new Error(msg.error || 'unbekannter Fehler'));
+}
+
 async function runScan(mode, settings) {
   controller = new AbortController();
   const signal = controller.signal;
   // Bestellseiten werden vom Service Worker in einem Hintergrund-Tab gerendert (verschlüsselte Inhalte).
   const renderer = async (url) => {
-    const r = await chrome.runtime.sendMessage({ source: 'offscreen', type: 'renderPage', url });
-    if (!r?.ok) throw new Error(`Hintergrund-Tab: ${r?.error || 'keine Antwort'}`);
-    return r;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        return await requestRender(url);
+      } catch (e) {
+        if (signal.aborted || attempt === 2) throw e;
+        log.warn(`Hintergrund-Tab: ${e.message} – neuer Versuch`, { url });
+      }
+    }
   };
   const http = createHttp({ settings, signal, log, renderer });
   const dom = createDom(log);
@@ -62,7 +96,10 @@ async function runScan(mode, settings) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.target !== 'offscreen') return false;
-  if (msg.type === 'start') {
+  if (msg.type === 'renderResult') {
+    settleRender(msg);
+    sendResponse({ ok: true });
+  } else if (msg.type === 'start') {
     if (controller) { sendResponse({ ok: false, reason: 'running' }); return false; }
     runScan(msg.mode, msg.settings);
     sendResponse({ ok: true });

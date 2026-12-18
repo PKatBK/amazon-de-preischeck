@@ -268,8 +268,20 @@ function handleOffscreen(msg) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.source === 'offscreen' && msg.type === 'renderPage') {
-    renderPage(msg.url).then((r) => sendResponse({ ok: true, ...r }), (e) => sendResponse({ ok: false, error: e.message }));
-    return true;
+    sendResponse({ accepted: true });
+    const { url, requestId } = msg;
+    log.debug('Hintergrund-Tab: lade Seite', { url });
+    renderPage(url).then(
+      (r) => {
+        log.debug(`Hintergrund-Tab: fertig nach ${Math.round(r.waitedMs / 1000)} s, ${r.html.length} Zeichen`, { endUrl: r.url, verschlüsseltÜbrig: r.encryptedLeft });
+        return sendToOffscreen({ type: 'renderResult', requestId, ok: true, ...r });
+      },
+      (e) => {
+        log.error(`Hintergrund-Tab fehlgeschlagen: ${e.message}`, { url });
+        return sendToOffscreen({ type: 'renderResult', requestId, ok: false, error: e.message });
+      },
+    ).catch((e) => log.error(`Ergebnis des Hintergrund-Tabs nicht zustellbar: ${e.message}`));
+    return false;
   }
   if (msg?.source === 'offscreen') { handleOffscreen(msg); return false; }
   if (msg?.target === 'offscreen') return false;
