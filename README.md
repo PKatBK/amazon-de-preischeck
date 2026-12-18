@@ -54,12 +54,11 @@ Die Erweiterung ist in drei Stufen aufgebaut, die du einzeln prüfen kannst:
 Stufe 1 ruft nur die Bestellübersicht und die Bestelldetails ab, keine Produktseiten. Wenn dort Werte
 fehlen (z. B. Preis oder Verkäufer), stehen im Log Warnungen wie `Nicht gefunden: orderDetails.itemPrice`.
 
-**Hintergrund-Tab:** Amazon liefert die Bestellübersicht und die Bestelldetails verschlüsselt aus und
-entschlüsselt sie erst im Browser. Die Erweiterung öffnet diese Seiten deshalb nacheinander in einem
-inaktiven, stummgeschalteten Tab, wartet auf die Entschlüsselung, liest die Seite aus und schließt den Tab
-am Ende wieder. Bitte diesen Tab während der Prüfung nicht benutzen. Ist kein Browserfenster offen
-(automatische Prüfung), wird dafür ein minimiertes Fenster geöffnet. Produktseiten und „Weitere Angebote“
-werden weiterhin direkt per `fetch` abgerufen.
+**Prüf-Fenster:** Amazon liefert die Bestellübersicht und die Bestelldetails verschlüsselt aus und
+entschlüsselt sie erst im Browser. Die Erweiterung öffnet dafür – ähnlich wie Selenium – ein eigenes,
+sichtbares Chrome-Fenster, ruft darin die Bestellseiten nacheinander auf, liest die fertig angezeigte
+Seite aus und schließt das Fenster am Ende wieder. Das Fenster bekommt keinen Fokus; bitte während der
+Prüfung nicht darin klicken. Produktseiten und „Weitere Angebote“ werden direkt per `fetch` abgerufen.
 
 Eine Prüfung läuft im Hintergrund weiter, auch wenn du das Popup schließt. Bei z. B. 15 Artikeln dauert
 sie wegen der Pausen einige Minuten (pro Bestellung 1 Abruf, pro Artikel 2 Abrufe, je 3–5 s Pause).

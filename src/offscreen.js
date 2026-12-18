@@ -44,14 +44,14 @@ function settleRender(msg) {
 async function runScan(mode, settings) {
   controller = new AbortController();
   const signal = controller.signal;
-  // Bestellseiten werden vom Service Worker in einem Hintergrund-Tab gerendert (verschlüsselte Inhalte).
+  // Bestellseiten werden vom Service Worker in einem Prüf-Fenster gerendert (verschlüsselte Inhalte).
   const renderer = async (url) => {
     for (let attempt = 1; attempt <= 2; attempt++) {
       try {
         return await requestRender(url);
       } catch (e) {
         if (signal.aborted || attempt === 2) throw e;
-        log.warn(`Hintergrund-Tab: ${e.message} – neuer Versuch`, { url });
+        log.warn(`Prüf-Fenster: ${e.message} – neuer Versuch`, { url });
       }
     }
   };

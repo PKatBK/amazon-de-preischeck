@@ -59,7 +59,7 @@ export function createHttp({ settings, signal, log, renderer = null }) {
   }
 
   /**
-   * Abruf über einen Hintergrund-Tab: Amazon liefert die Bestellseiten verschlüsselt aus
+   * Abruf über einen Prüf-Fenster: Amazon liefert die Bestellseiten verschlüsselt aus
    * (.csd-encrypted-sensitive) und entschlüsselt sie erst per JavaScript im Browser.
    */
   async function viaTab(url) {
@@ -67,7 +67,7 @@ export function createHttp({ settings, signal, log, renderer = null }) {
     const r = await renderer(url);
     if (signal?.aborted) throw new ScanAbortedError();
     if (r.encryptedLeft) log.warn(`Seite nach ${Math.round(r.waitedMs / 1000)} s noch nicht vollständig entschlüsselt (${r.encryptedLeft} Platzhalter)`, { url });
-    else log.debug(`Seite im Hintergrund-Tab gerendert (${Math.round(r.waitedMs / 1000)} s)`);
+    else log.debug(`Seite im Prüf-Fenster gerendert (${Math.round(r.waitedMs / 1000)} s)`);
     return { status: 200, finalUrl: r.url, html: r.html };
   }
 
@@ -78,7 +78,7 @@ export function createHttp({ settings, signal, log, renderer = null }) {
     }
     if (signal?.aborted) throw new ScanAbortedError();
     count += 1;
-    log.debug(`Abruf #${count}${label ? ` (${label})` : ''}${render ? ' im Hintergrund-Tab' : ''}: ${url}`);
+    log.debug(`Abruf #${count}${label ? ` (${label})` : ''}${render ? ' im Prüf-Fenster' : ''}: ${url}`);
 
     let status; let finalUrl; let html;
     try {

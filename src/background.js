@@ -66,7 +66,7 @@ async function sendToOffscreen(msg) {
   throw new Error('Offscreen-Dokument antwortet nicht');
 }
 
-// ---------- Hintergrund-Tab zum Rendern der Bestellseiten ----------
+// ---------- Prüf-Fenster zum Rendern der Bestellseiten ----------
 // Amazon liefert Bestellübersicht/-details verschlüsselt aus und entschlüsselt sie erst im Browser.
 // Diese Seiten werden deshalb in einem inaktiven Tab geladen und danach als fertiges HTML ausgelesen.
 const RENDER_TIMEOUT_MS = 30000; // Laden + Entschlüsseln; Offscreen wartet max. 60 s auf das Ergebnis
@@ -85,15 +85,15 @@ async function getRenderTab() {
   if (renderTabId != null) {
     try { await chrome.tabs.get(renderTabId); return renderTabId; } catch { renderTabId = null; }
   }
-  try {
-    const t = await chrome.tabs.create({ url: 'about:blank', active: false });
-    renderTabId = t.id;
-  } catch {
-    // Kein Browserfenster offen (z. B. automatische Prüfung) → minimiertes Fenster öffnen
-    const w = await chrome.windows.create({ url: 'about:blank', focused: false, state: 'minimized' });
-    renderWindowId = w.id;
-    renderTabId = w.tabs[0].id;
-  }
+  // Eigenes, sichtbares Prüf-Fenster (wie Selenium): sichtbare Tabs werden von Chrome weder
+  // gedrosselt noch eingefroren. Es bekommt keinen Fokus, damit es dich nicht stört.
+  const w = await chrome.windows.create({
+    url: chrome.runtime.getURL('src/scan-window.html'), type: 'normal', focused: false,
+    width: 1100, height: 800, left: 40, top: 40,
+  });
+  renderWindowId = w.id;
+  renderTabId = w.tabs[0].id;
+  log.info('Prüf-Fenster geöffnet – bitte während der Prüfung nicht benutzen, es schließt sich am Ende selbst');
   saveRenderIds();
   try { await chrome.tabs.update(renderTabId, { muted: true, autoDiscardable: false }); } catch { /* egal */ }
   return renderTabId;
@@ -123,7 +123,7 @@ async function renderPage(url) {
   const start = Date.now();
   const secs = () => `${((Date.now() - start) / 1000).toFixed(1)} s`;
   const tabId = await withTimeout(getRenderTab(), 10000, 'Tab öffnen');
-  log.debug(`Hintergrund-Tab ${tabId}: navigiere`, { url });
+  log.debug(`Prüf-Fenster ${tabId}: navigiere`, { url });
   await withTimeout(chrome.tabs.update(tabId, { url }), 10000, 'Navigation starten');
   await wait(500);
 
@@ -135,7 +135,7 @@ async function renderPage(url) {
     if (tabInfo.status === 'complete' && !tabInfo.pendingUrl) { loaded = true; break; }
     await wait(300);
   }
-  log.debug(`Hintergrund-Tab: ${loaded ? 'geladen' : 'nicht fertig geladen'} nach ${secs()}`, { status: tabInfo?.status, frozen: tabInfo?.frozen, discarded: tabInfo?.discarded });
+  log.debug(`Prüf-Fenster: ${loaded ? 'geladen' : 'nicht fertig geladen'} nach ${secs()}`, { status: tabInfo?.status, frozen: tabInfo?.frozen, discarded: tabInfo?.discarded });
 
   // 2) Warten, bis Amazon die verschlüsselten Bereiche ersetzt hat
   const probe = (sels) => ({ ready: document.readyState, enc: document.querySelectorAll(sels.join(',')).length });
@@ -155,10 +155,10 @@ async function renderPage(url) {
     }
     await wait(500);
   }
-  log.debug(`Hintergrund-Tab: Prüfung beendet nach ${secs()}`, { zustand: state, fehlversuche: probeErrors, letzterFehler: lastProbeError || undefined });
+  log.debug(`Prüf-Fenster: Prüfung beendet nach ${secs()}`, { zustand: state, fehlversuche: probeErrors, letzterFehler: lastProbeError || undefined });
   if (!state) {
     const t = await chrome.tabs.get(tabId).catch(() => null);
-    throw new Error(`Seite im Hintergrund-Tab reagiert nicht (${lastProbeError || 'kein Skriptzugriff'}`
+    throw new Error(`Seite im Prüf-Fenster reagiert nicht (${lastProbeError || 'kein Skriptzugriff'}`
       + `${t?.frozen ? '; Tab wurde von Chrome eingefroren – ggf. Energiesparmodus deaktivieren' : ''})`);
   }
 
@@ -300,17 +300,17 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.source === 'offscreen' && msg.type === 'renderPage') {
     sendResponse({ accepted: true });
     const { url, requestId } = msg;
-    log.debug('Hintergrund-Tab: lade Seite', { url });
+    log.debug('Prüf-Fenster: lade Seite', { url });
     renderPage(url).then(
       (r) => {
-        log.debug(`Hintergrund-Tab: fertig nach ${Math.round(r.waitedMs / 1000)} s, ${r.html.length} Zeichen`, { endUrl: r.url, verschlüsseltÜbrig: r.encryptedLeft });
+        log.debug(`Prüf-Fenster: fertig nach ${Math.round(r.waitedMs / 1000)} s, ${r.html.length} Zeichen`, { endUrl: r.url, verschlüsseltÜbrig: r.encryptedLeft });
         return sendToOffscreen({ type: 'renderResult', requestId, ok: true, ...r });
       },
       (e) => {
-        log.error(`Hintergrund-Tab fehlgeschlagen: ${e.message}`, { url });
+        log.error(`Prüf-Fenster fehlgeschlagen: ${e.message}`, { url });
         return sendToOffscreen({ type: 'renderResult', requestId, ok: false, error: e.message });
       },
-    ).catch((e) => log.error(`Ergebnis des Hintergrund-Tabs nicht zustellbar: ${e.message}`));
+    ).catch((e) => log.error(`Ergebnis des Prüf-Fensters nicht zustellbar: ${e.message}`));
     return false;
   }
   if (msg?.source === 'offscreen') { handleOffscreen(msg); return false; }

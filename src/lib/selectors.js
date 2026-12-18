@@ -47,7 +47,7 @@ export const SELECTORS = {
   captcha: ['form[action*="validateCaptcha"]', 'input#captchacharacters', 'form[action*="/errors/validateCaptcha"]'],
 
   // Platzhalter für Inhalte, die Amazon erst im Browser entschlüsselt.
-  // Seiten damit (Bestellübersicht, Bestelldetails) werden im Hintergrund-Tab gerendert.
+  // Seiten damit (Bestellübersicht, Bestelldetails) werden im Prüf-Fenster gerendert.
   encrypted: ['.csd-encrypted-sensitive'],
 
   // Anmeldeseite, die ohne Weiterleitung ausgeliefert wird
