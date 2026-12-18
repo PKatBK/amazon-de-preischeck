@@ -72,10 +72,11 @@ export function createHttp({ settings, signal, log }) {
       log.error('Captcha erkannt – breche ab', { url: res.url });
       throw new CaptchaError(res.url);
     }
-    if (TEXT.loginUrl.test(res.url)) {
-      log.error('Weiterleitung zur Anmeldung erkannt', { url: res.url });
+    if (TEXT.loginUrl.test(res.url) || SELECTORS.loginForm.some((s) => { try { return !!doc.querySelector(s); } catch { return false; } })) {
+      log.error('Amazon zeigt die Anmeldeseite – Cookies wurden nicht mitgeschickt oder du bist nicht eingeloggt', { url: res.url, titel: doc.title });
       throw new LoginError(res.url);
     }
+    log.debug(`Antwort ${res.status}, ${html.length} Zeichen, Titel: "${doc.title}"`, res.url !== url ? { weitergeleitetNach: res.url } : undefined);
     if (res.status === 503 || res.status === 429) throw new BlockedError(res.url, res.status);
     if (res.status === 404 && allow404) {
       log.warn(`Seite nicht gefunden (404): ${url}`);

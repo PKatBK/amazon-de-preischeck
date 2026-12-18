@@ -113,7 +113,19 @@ function renderOrders() {
     ));
   }
   $('#orders-table').hidden = !items.length;
-  $('#orders-empty').hidden = !!items.length;
+  const empty = $('#orders-empty');
+  empty.hidden = !!items.length;
+  const s = state.status;
+  if (s?.running) {
+    empty.textContent = `Lese Bestellungen … ${s.text || ''}`;
+  } else if (s?.error && s.error.code !== 'aborted' && (!state.orders || s.finishedAt >= state.orders.collectedAt)) {
+    empty.textContent = `Auslesen fehlgeschlagen: ${s.error.message}`;
+  } else if (state.orders) {
+    empty.textContent = `Bestellungen wurden am ${fmtTime(state.orders.collectedAt)} gelesen, aber kein Artikel mit laufender Rückgabefrist erkannt. `
+      + 'Im Tab „Log“ steht, wie viele Bestellungen gefunden und warum Artikel aussortiert wurden (Eintrag „Ergebnis Stufe 1“ bzw. Warnungen „Nicht gefunden: …“).';
+  } else {
+    empty.textContent = 'Noch keine Bestellungen ausgelesen. Klicke auf „Nur Bestellungen lesen“.';
+  }
   $('#orders-info').textContent = state.orders
     ? `${items.length} Artikel mit laufender Rückgabefrist (Bestellungen seit ${fmtDate(addDays(todayISO(), -state.settings.lookbackDays))}) · ausgelesen ${fmtTime(state.orders.collectedAt)}`
     : '';

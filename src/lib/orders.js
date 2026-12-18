@@ -67,13 +67,21 @@ function parseOrderCard(card, ctx) {
   const groups = shipments.length ? shipments : [card];
   const items = new Map();
   const deadlines = new Set();
+  // Rückgabetext im nächstgelegenen umgebenden Block des Links suchen (max. bis zur Gruppe)
+  const returnInfoFor = (a, g) => {
+    for (let el = a.parentElement; el; el = el.parentElement) {
+      const t = clean(el.textContent);
+      const rm = t.match(TEXT.returnUntil);
+      if (rm) return { returnDeadline: parseGermanDate(rm[1], { notBefore: orderDate }), returnExpired: false };
+      if (TEXT.returnExpired.test(t)) return { returnDeadline: null, returnExpired: true };
+      if (el === g) break;
+    }
+    return { returnDeadline: null, returnExpired: false };
+  };
   for (const g of groups) {
-    const gText = clean(g.textContent);
-    const rm = gText.match(TEXT.returnUntil);
-    const returnDeadline = rm ? parseGermanDate(rm[1], { notBefore: orderDate }) : null;
-    const returnExpired = !rm && TEXT.returnExpired.test(gText);
-    if (returnDeadline) deadlines.add(returnDeadline);
     for (const { a, asin } of dom.productLinks(g)) {
+      const { returnDeadline, returnExpired } = returnInfoFor(a, g);
+      if (returnDeadline) deadlines.add(returnDeadline);
       const name = clean(a.textContent) || a.querySelector('img')?.getAttribute('alt') || '';
       const prev = items.get(asin);
       if (prev) { if (!prev.name && name) prev.name = name; continue; }
@@ -94,6 +102,23 @@ function parseOrderCard(card, ctx) {
   };
 }
 
+/**
+ * Fallback ohne Selektoren: sucht Bestellnummern im Text und nimmt jeweils den größten
+ * umgebenden Block, der genau eine Bestellnummer enthält.
+ */
+function fallbackOrderCards(doc) {
+  const idRe = new RegExp(TEXT.orderId.source, 'g');
+  const idsIn = (el) => new Set(el.textContent.match(idRe) || []);
+  const cards = new Set();
+  for (const el of doc.body?.querySelectorAll('span, bdi, div') || []) {
+    if (el.children.length || !TEXT.orderId.test(el.textContent)) continue;
+    let card = el;
+    while (card.parentElement && card.parentElement !== doc.body && idsIn(card.parentElement).size <= 1) card = card.parentElement;
+    cards.add(card);
+  }
+  return [...cards];
+}
+
 async function collectOrderCards(ctx, cutoff) {
   const { http, dom, log, progress } = ctx;
   const orders = [];
@@ -104,10 +129,20 @@ async function collectOrderCards(ctx, cutoff) {
 
   for (let page = 0; page < MAX_PAGES; page++) {
     progress({ phase: 'orders', text: `Lese Bestellübersicht, Seite ${page + 1} …` });
-    const { doc } = await http.get(url, { label: `Bestellübersicht S. ${page + 1}` });
-    const cards = dom.all(doc, 'orderList.card', { url }, { warn: false });
+    const { doc, url: finalUrl } = await http.get(url, { label: `Bestellübersicht S. ${page + 1}` });
+    let cards = dom.all(doc, 'orderList.card', { url }, { warn: false });
+    if (!cards.length) {
+      cards = fallbackOrderCards(doc);
+      if (cards.length) log.warn(`Nicht gefunden: orderList.card – ${cards.length} Bestellungen über Bestellnummern-Fallback erkannt`, { url: finalUrl });
+    }
 
     if (!cards.length) {
+      const bodyText = clean(doc.body?.textContent || '');
+      log.warn('Bestellübersicht ohne erkennbare Bestellungen', {
+        url: finalUrl, titel: doc.title, zeichen: bodyText.length,
+        bestellnummernImText: (bodyText.match(new RegExp(TEXT.orderId.source, 'g')) || []).length,
+        textanfang: bodyText.slice(0, 300),
+      });
       if (page === 0 && variant + 1 < URLS.orderHistory.length) {
         variant += 1;
         log.warn(`Keine Bestellkarten unter URL-Variante ${variant} – versuche Variante ${variant + 1}`);
@@ -231,10 +266,11 @@ export async function collectReturnableItems(ctx) {
   log.info(`${orders.length} Bestellungen im Zeitraum gefunden`);
 
   const result = [];
+  const stats = { artikelGesamt: 0, fristAbgelaufen: 0, ohneDatumUndFrist: 0, bestellungenUebersprungen: 0 };
   for (let i = 0; i < orders.length; i++) {
     const o = orders[i];
     progress({ phase: 'orders', done: i, total: orders.length, text: `Bestellung ${i + 1}/${orders.length} (${o.orderId})` });
-    if (o.allExpired) { log.info(`Bestellung ${o.orderId}: Rückgabefrist laut Übersicht abgelaufen – übersprungen`); continue; }
+    if (o.allExpired) { stats.bestellungenUebersprungen += 1; log.info(`Bestellung ${o.orderId}: Rückgabefrist laut Übersicht abgelaufen – übersprungen`); continue; }
 
     let details = { orderDate: o.orderDate, items: [], pageDeadline: null };
     try {
@@ -251,6 +287,7 @@ export async function collectReturnableItems(ctx) {
     const orderDate = details.orderDate || o.orderDate;
 
     for (const it of items) {
+      stats.artikelGesamt += 1;
       const card = o.cardItems.find((ci) => ci.asin === it.asin) || {};
       let returnDeadline = it.returnDeadline || card.returnDeadline || o.cardReturnDeadline || details.pageDeadline || null;
       let returnSource = 'text';
@@ -258,12 +295,12 @@ export async function collectReturnableItems(ctx) {
       const name = it.name || card.name || it.asin;
 
       if (!returnDeadline && !expired) {
-        if (!orderDate) { log.warn(`${name}: weder Rückgabefrist noch Bestelldatum gefunden – übersprungen`, { orderId: o.orderId }); continue; }
+        if (!orderDate) { stats.ohneDatumUndFrist += 1; log.warn(`${name}: weder Rückgabefrist noch Bestelldatum gefunden – übersprungen`, { orderId: o.orderId }); continue; }
         returnDeadline = addDays(orderDate, RETURN_FALLBACK_DAYS);
         returnSource = 'fallback';
         log.info(`${name}: kein "Rückgabe möglich bis" gefunden – Fallback Bestelldatum + ${RETURN_FALLBACK_DAYS} Tage = ${returnDeadline}`);
       }
-      if (expired || returnDeadline < today) { log.debug(`${name}: Rückgabefrist abgelaufen (${returnDeadline || 'laut Text'})`); continue; }
+      if (expired || returnDeadline < today) { stats.fristAbgelaufen += 1; log.debug(`${name}: Rückgabefrist abgelaufen (${returnDeadline || 'laut Text'})`); continue; }
 
       const item = {
         orderId: o.orderId,
@@ -287,6 +324,7 @@ export async function collectReturnableItems(ctx) {
       });
     }
   }
+  log.info(`Ergebnis Stufe 1: ${result.length} Artikel mit laufender Rückgabefrist`, { bestellungen: orders.length, ...stats });
   progress({ phase: 'orders', done: orders.length, total: orders.length, text: `${result.length} Artikel mit laufender Rückgabefrist` });
   return result;
 }

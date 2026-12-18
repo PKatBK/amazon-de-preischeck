@@ -46,6 +46,9 @@ export const SELECTORS = {
   // Erkennungsmerkmale der Captcha-/Roboterseite
   captcha: ['form[action*="validateCaptcha"]', 'input#captchacharacters', 'form[action*="/errors/validateCaptcha"]'],
 
+  // Anmeldeseite, die ohne Weiterleitung ausgeliefert wird
+  loginForm: ['form[name="signIn"]', 'form[action*="/ap/signin"]', 'input#ap_email', 'input#ap_password', 'form[action*="/ax/claim"]'],
+
   orderList: {
     card: ['.order-card', '.js-order-card', '.a-box-group.order', 'div.order'],
     header: ['.order-header', '.a-box.order-info', '.a-box:first-child'],
