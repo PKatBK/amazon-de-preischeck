@@ -69,7 +69,7 @@ async function sendToOffscreen(msg) {
 // ---------- Hintergrund-Tab zum Rendern der Bestellseiten ----------
 // Amazon liefert Bestellübersicht/-details verschlüsselt aus und entschlüsselt sie erst im Browser.
 // Diese Seiten werden deshalb in einem inaktiven Tab geladen und danach als fertiges HTML ausgelesen.
-const RENDER_TIMEOUT_MS = 30000;
+const RENDER_TIMEOUT_MS = 30000; // Laden + Entschlüsseln; Offscreen wartet max. 60 s auf das Ergebnis
 let renderTabId = null;
 let renderWindowId = null;
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -95,7 +95,7 @@ async function getRenderTab() {
     renderTabId = w.tabs[0].id;
   }
   saveRenderIds();
-  try { await chrome.tabs.update(renderTabId, { muted: true }); } catch { /* egal */ }
+  try { await chrome.tabs.update(renderTabId, { muted: true, autoDiscardable: false }); } catch { /* egal */ }
   return renderTabId;
 }
 
@@ -111,34 +111,64 @@ async function closeRenderTab() {
   try { if (winId != null) await chrome.windows.remove(winId); else if (tabId != null) await chrome.tabs.remove(tabId); } catch { /* schon zu */ }
 }
 
+function withTimeout(promise, ms, what) {
+  let t;
+  return Promise.race([
+    promise.finally(() => clearTimeout(t)),
+    new Promise((_, reject) => { t = setTimeout(() => reject(new Error(`Zeitüberschreitung (${ms / 1000} s) bei: ${what}`)), ms); }),
+  ]);
+}
+
 async function renderPage(url) {
-  const tabId = await getRenderTab();
   const start = Date.now();
-  await chrome.tabs.update(tabId, { url });
+  const secs = () => `${((Date.now() - start) / 1000).toFixed(1)} s`;
+  const tabId = await withTimeout(getRenderTab(), 10000, 'Tab öffnen');
+  log.debug(`Hintergrund-Tab ${tabId}: navigiere`, { url });
+  await withTimeout(chrome.tabs.update(tabId, { url }), 10000, 'Navigation starten');
   await wait(500);
-  // Warten, bis geladen …
+
+  // 1) Warten, bis die Seite geladen ist
+  let loaded = false;
+  let tabInfo = null;
   while (Date.now() - start < RENDER_TIMEOUT_MS) {
-    const t = await chrome.tabs.get(tabId);
-    if (t.status === 'complete' && !t.pendingUrl) break;
+    tabInfo = await withTimeout(chrome.tabs.get(tabId), 5000, 'Tab-Status lesen');
+    if (tabInfo.status === 'complete' && !tabInfo.pendingUrl) { loaded = true; break; }
     await wait(300);
   }
-  // … und bis Amazon die verschlüsselten Bereiche ersetzt hat.
+  log.debug(`Hintergrund-Tab: ${loaded ? 'geladen' : 'nicht fertig geladen'} nach ${secs()}`, { status: tabInfo?.status, frozen: tabInfo?.frozen, discarded: tabInfo?.discarded });
+
+  // 2) Warten, bis Amazon die verschlüsselten Bereiche ersetzt hat
   const probe = (sels) => ({ ready: document.readyState, enc: document.querySelectorAll(sels.join(',')).length });
-  let state = { enc: -1 };
+  let state = null;
+  let probeErrors = 0;
+  let lastProbeError = '';
   while (Date.now() - start < RENDER_TIMEOUT_MS) {
     try {
-      const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: probe, args: [SELECTORS.encrypted] });
+      const [res] = await withTimeout(
+        chrome.scripting.executeScript({ target: { tabId }, func: probe, args: [SELECTORS.encrypted] }),
+        5000, 'Seite prüfen');
       state = res.result;
       if (state.ready === 'complete' && state.enc === 0) break;
-    } catch { /* Seite lädt noch */ }
+    } catch (e) {
+      probeErrors += 1;
+      lastProbeError = e.message;
+    }
     await wait(500);
   }
-  await wait(700); // kurz nachlaufen lassen
-  const [res] = await chrome.scripting.executeScript({
+  log.debug(`Hintergrund-Tab: Prüfung beendet nach ${secs()}`, { zustand: state, fehlversuche: probeErrors, letzterFehler: lastProbeError || undefined });
+  if (!state) {
+    const t = await chrome.tabs.get(tabId).catch(() => null);
+    throw new Error(`Seite im Hintergrund-Tab reagiert nicht (${lastProbeError || 'kein Skriptzugriff'}`
+      + `${t?.frozen ? '; Tab wurde von Chrome eingefroren – ggf. Energiesparmodus deaktivieren' : ''})`);
+  }
+
+  // 3) HTML auslesen
+  await wait(700);
+  const [res] = await withTimeout(chrome.scripting.executeScript({
     target: { tabId },
     func: (sels) => ({ html: document.documentElement.outerHTML, url: location.href, enc: document.querySelectorAll(sels.join(',')).length }),
     args: [SELECTORS.encrypted],
-  });
+  }), 15000, 'HTML auslesen');
   return { html: res.result.html, url: res.result.url, encryptedLeft: res.result.enc, waitedMs: Date.now() - start };
 }
 
