@@ -129,7 +129,7 @@ async function collectOrderCards(ctx, cutoff) {
 
   for (let page = 0; page < MAX_PAGES; page++) {
     progress({ phase: 'orders', text: `Lese Bestellübersicht, Seite ${page + 1} …` });
-    const { doc, url: finalUrl } = await http.get(url, { label: `Bestellübersicht S. ${page + 1}` });
+    const { doc, url: finalUrl } = await http.get(url, { label: `Bestellübersicht S. ${page + 1}`, render: true });
     let cards = dom.all(doc, 'orderList.card', { url }, { warn: false });
     if (!cards.length) {
       cards = fallbackOrderCards(doc);
@@ -183,7 +183,7 @@ async function collectOrderCards(ctx, cutoff) {
 
 async function readOrderDetails(order, ctx) {
   const { http, dom, log } = ctx;
-  const { doc } = await http.get(order.detailsUrl, { label: `Details ${order.orderId}` });
+  const { doc } = await http.get(order.detailsUrl, { label: `Details ${order.orderId}`, render: true });
   const root = doc.body || doc;
   const pageText = clean(root.textContent);
   const c = { orderId: order.orderId };

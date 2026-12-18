@@ -3,6 +3,7 @@
 import { getSettings, itemKey } from './lib/storage.js';
 import { todayISO } from './lib/parse-utils.js';
 import { createLogger } from './lib/logger.js';
+import { SELECTORS } from './lib/selectors.js';
 
 const OFFSCREEN_PATH = 'src/offscreen.html';
 const ALARM = 'daily-check';
@@ -63,6 +64,82 @@ async function sendToOffscreen(msg) {
     await new Promise((r) => setTimeout(r, 200));
   }
   throw new Error('Offscreen-Dokument antwortet nicht');
+}
+
+// ---------- Hintergrund-Tab zum Rendern der Bestellseiten ----------
+// Amazon liefert Bestellübersicht/-details verschlüsselt aus und entschlüsselt sie erst im Browser.
+// Diese Seiten werden deshalb in einem inaktiven Tab geladen und danach als fertiges HTML ausgelesen.
+const RENDER_TIMEOUT_MS = 30000;
+let renderTabId = null;
+let renderWindowId = null;
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const saveRenderIds = () => chrome.storage.session.set({ renderTabId, renderWindowId }).catch(() => {});
+
+async function getRenderTab() {
+  if (renderTabId == null) {
+    const s = await chrome.storage.session.get(['renderTabId', 'renderWindowId']).catch(() => ({}));
+    renderTabId = s.renderTabId ?? null;
+    renderWindowId = s.renderWindowId ?? null;
+  }
+  if (renderTabId != null) {
+    try { await chrome.tabs.get(renderTabId); return renderTabId; } catch { renderTabId = null; }
+  }
+  try {
+    const t = await chrome.tabs.create({ url: 'about:blank', active: false });
+    renderTabId = t.id;
+  } catch {
+    // Kein Browserfenster offen (z. B. automatische Prüfung) → minimiertes Fenster öffnen
+    const w = await chrome.windows.create({ url: 'about:blank', focused: false, state: 'minimized' });
+    renderWindowId = w.id;
+    renderTabId = w.tabs[0].id;
+  }
+  saveRenderIds();
+  try { await chrome.tabs.update(renderTabId, { muted: true }); } catch { /* egal */ }
+  return renderTabId;
+}
+
+async function closeRenderTab() {
+  if (renderTabId == null) {
+    const s = await chrome.storage.session.get(['renderTabId', 'renderWindowId']).catch(() => ({}));
+    renderTabId = s.renderTabId ?? null;
+    renderWindowId = s.renderWindowId ?? null;
+  }
+  const tabId = renderTabId; const winId = renderWindowId;
+  renderTabId = null; renderWindowId = null;
+  saveRenderIds();
+  try { if (winId != null) await chrome.windows.remove(winId); else if (tabId != null) await chrome.tabs.remove(tabId); } catch { /* schon zu */ }
+}
+
+async function renderPage(url) {
+  const tabId = await getRenderTab();
+  const start = Date.now();
+  await chrome.tabs.update(tabId, { url });
+  await wait(500);
+  // Warten, bis geladen …
+  while (Date.now() - start < RENDER_TIMEOUT_MS) {
+    const t = await chrome.tabs.get(tabId);
+    if (t.status === 'complete' && !t.pendingUrl) break;
+    await wait(300);
+  }
+  // … und bis Amazon die verschlüsselten Bereiche ersetzt hat.
+  const probe = (sels) => ({ ready: document.readyState, enc: document.querySelectorAll(sels.join(',')).length });
+  let state = { enc: -1 };
+  while (Date.now() - start < RENDER_TIMEOUT_MS) {
+    try {
+      const [res] = await chrome.scripting.executeScript({ target: { tabId }, func: probe, args: [SELECTORS.encrypted] });
+      state = res.result;
+      if (state.ready === 'complete' && state.enc === 0) break;
+    } catch { /* Seite lädt noch */ }
+    await wait(500);
+  }
+  await wait(700); // kurz nachlaufen lassen
+  const [res] = await chrome.scripting.executeScript({
+    target: { tabId },
+    func: (sels) => ({ html: document.documentElement.outerHTML, url: location.href, enc: document.querySelectorAll(sels.join(',')).length }),
+    args: [SELECTORS.encrypted],
+  });
+  return { html: res.result.html, url: res.result.url, encryptedLeft: res.result.enc, waitedMs: Date.now() - start };
 }
 
 // ---------- Prüfung starten / abbrechen ----------
@@ -184,12 +261,16 @@ function handleOffscreen(msg) {
       });
       break;
     case 'done':
-      serial(() => finishScan(msg)).finally(closeOffscreen);
+      serial(() => finishScan(msg)).finally(() => { closeOffscreen(); closeRenderTab(); });
       break;
   }
 }
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.source === 'offscreen' && msg.type === 'renderPage') {
+    renderPage(msg.url).then((r) => sendResponse({ ok: true, ...r }), (e) => sendResponse({ ok: false, error: e.message }));
+    return true;
+  }
   if (msg?.source === 'offscreen') { handleOffscreen(msg); return false; }
   if (msg?.target === 'offscreen') return false;
   switch (msg?.type) {

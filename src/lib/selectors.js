@@ -46,6 +46,10 @@ export const SELECTORS = {
   // Erkennungsmerkmale der Captcha-/Roboterseite
   captcha: ['form[action*="validateCaptcha"]', 'input#captchacharacters', 'form[action*="/errors/validateCaptcha"]'],
 
+  // Platzhalter für Inhalte, die Amazon erst im Browser entschlüsselt.
+  // Seiten damit (Bestellübersicht, Bestelldetails) werden im Hintergrund-Tab gerendert.
+  encrypted: ['.csd-encrypted-sensitive'],
+
   // Anmeldeseite, die ohne Weiterleitung ausgeliefert wird
   loginForm: ['form[name="signIn"]', 'form[action*="/ap/signin"]', 'input#ap_email', 'input#ap_password', 'form[action*="/ax/claim"]'],
 
@@ -149,8 +153,10 @@ const labels = VARIANT_LABELS.join('|');
 export const TEXT = {
   orderId: /\b\d{3}-\d{7}-\d{7}\b/,
   orderPlaced: new RegExp(String.raw`(?:Bestellung aufgegeben|Bestellt am|Bestelldatum)\s*(?:am\s*)?:?\s*(${DATE})`, 'i'),
-  returnUntil: new RegExp(String.raw`Rückgabe(?:\s+oder\s+Ersatz)?\s+(?:möglich\s+)?bis\s*(?:zum\s*)?(${DATE})`, 'i'),
-  returnExpired: /(?:Rückgabe|Rückgabefrist|Rückgabezeitraum).{0,50}?(?:abgelaufen|nicht mehr möglich|endete)/i,
+  // z. B. "Rückgabe möglich bis 31. Jan. 2027", "Rückgabe oder Widerruf: Berechtigt bis zum 15. Januar 2027",
+  //      "Rückgabe oder Ersatz: Berechtigt bis zum 31. Januar 2027"
+  returnUntil: new RegExp(String.raw`R(?:ü|ue)ckgabe(?:\s+oder\s+(?:Ersatz|Widerruf|Umtausch))?\s*:?\s*(?:(?:möglich|berechtigt)\s+)?bis\s*(?:zum\s*)?(${DATE})`, 'i'),
+  returnExpired: /(?:Rückgabe|Rückgabefrist|Rückgabezeitraum|Rückgabefenster).{0,50}?(?:abgelaufen|nicht mehr möglich|nicht mehr berechtigt|endete|geschlossen)/i,
   soldBy: /Verkauf durch:?\s*(.+?)(?=\s*(?:Rückgabe|Zustand|Menge|Lieferung|Versand|Erneut kaufen|Artikel ansehen|\d+,\d{2}\s*€|$))/i,
   variantLabel: new RegExp(String.raw`^(${labels})\s*:`, 'i'),
   variantLine: new RegExp(String.raw`^(${labels})\s*:\s*(.+)$`, 'i'),

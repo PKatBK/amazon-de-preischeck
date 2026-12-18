@@ -36,6 +36,12 @@ test('Textmuster Rückgabe/Bestellung/Verkäufer', () => {
   assert.equal('Rückgabe oder Ersatz möglich bis zum 5. Januar 2027'.match(TEXT.returnUntil)[1], '5. Januar 2027');
   assert.equal('Bestellung aufgegeben 3. Dezember 2026 Summe'.match(TEXT.orderPlaced)[1], '3. Dezember 2026');
   assert.ok(TEXT.returnExpired.test('Rückgabezeitraum am 2. Dez. 2026 abgelaufen'));
+  // Formulierungen der aktuellen amazon.de-Bestellübersicht
+  assert.equal('Rückgabe oder Widerruf: Berechtigt bis zum 15. Januar 2027'.match(TEXT.returnUntil)[1], '15. Januar 2027');
+  assert.equal('Rückgabe oder Ersatz: Berechtigt bis zum 31. Januar 2027'.match(TEXT.returnUntil)[1], '31. Januar 2027');
+  assert.equal('Rückgabe oder Widerruf Geschenkbestätigung teilen'.match(TEXT.returnUntil), null);
+  assert.ok(!TEXT.returnExpired.test('Rückgabe oder Widerruf Geschenkbestätigung teilen Schreib eine Produktrezension'));
+  assert.ok(TEXT.returnExpired.test('Rückgabe oder Widerruf: Nicht mehr berechtigt'));
   assert.equal('Verkauf durch: Muster GmbH Rückgabe möglich bis'.match(TEXT.soldBy)[1], 'Muster GmbH');
   assert.equal('Farbe: Schwarz'.match(TEXT.variantLine)[2], 'Schwarz');
 });

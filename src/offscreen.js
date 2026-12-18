@@ -15,7 +15,13 @@ const log = createLogger((entry) => send({ type: 'log', entry }));
 async function runScan(mode, settings) {
   controller = new AbortController();
   const signal = controller.signal;
-  const http = createHttp({ settings, signal, log });
+  // Bestellseiten werden vom Service Worker in einem Hintergrund-Tab gerendert (verschlüsselte Inhalte).
+  const renderer = async (url) => {
+    const r = await chrome.runtime.sendMessage({ source: 'offscreen', type: 'renderPage', url });
+    if (!r?.ok) throw new Error(`Hintergrund-Tab: ${r?.error || 'keine Antwort'}`);
+    return r;
+  };
+  const http = createHttp({ settings, signal, log, renderer });
   const dom = createDom(log);
   const progress = (p) => send({ type: 'progress', ...p });
   const ctx = { http, dom, log, settings, signal, progress };
