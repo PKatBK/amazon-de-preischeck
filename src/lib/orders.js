@@ -72,20 +72,20 @@ function parseOrderCard(card, ctx) {
     for (let el = a.parentElement; el; el = el.parentElement) {
       const t = clean(el.textContent);
       const rm = t.match(TEXT.returnUntil);
-      if (rm) return { returnDeadline: parseGermanDate(rm[1], { notBefore: orderDate }), returnExpired: false };
-      if (TEXT.returnExpired.test(t)) return { returnDeadline: null, returnExpired: true };
+      if (rm) return { returnDeadline: parseGermanDate(rm[1], { notBefore: orderDate }), returnExpired: false, returnText: rm[0] };
+      if (TEXT.returnExpired.test(t)) return { returnDeadline: null, returnExpired: true, returnText: t.match(TEXT.returnExpired)[0] };
       if (el === g) break;
     }
     return { returnDeadline: null, returnExpired: false };
   };
   for (const g of groups) {
     for (const { a, asin } of dom.productLinks(g)) {
-      const { returnDeadline, returnExpired } = returnInfoFor(a, g);
+      const { returnDeadline, returnExpired, returnText } = returnInfoFor(a, g);
       if (returnDeadline) deadlines.add(returnDeadline);
       const name = clean(a.textContent) || a.querySelector('img')?.getAttribute('alt') || '';
       const prev = items.get(asin);
       if (prev) { if (!prev.name && name) prev.name = name; continue; }
-      items.set(asin, { asin, name, returnDeadline, returnExpired });
+      items.set(asin, { asin, name, returnDeadline, returnExpired, returnText });
     }
   }
   const cardItems = [...items.values()];
@@ -245,9 +245,10 @@ async function readOrderDetails(order, ctx) {
     const rm = rText.match(TEXT.returnUntil);
     const returnDeadline = rm ? parseGermanDate(rm[1], { notBefore: orderDate }) : null;
     const returnExpired = !rm && TEXT.returnExpired.test(rText);
+    const returnText = rm ? rm[0] : returnExpired ? rText.match(TEXT.returnExpired)[0] : null;
 
     const qm = cText.match(/Menge:?\s*(\d+)/i);
-    items.push({ asin, name, paidPrice, seller, variant, returnDeadline, returnExpired, quantity: qm ? Number(qm[1]) : 1 });
+    items.push({ asin, name, paidPrice, seller, variant, returnDeadline, returnExpired, returnText, quantity: qm ? Number(qm[1]) : 1 });
   }
   return { orderDate, items, pageDeadline };
 }
@@ -300,7 +301,7 @@ export async function collectReturnableItems(ctx) {
         returnSource = 'fallback';
         log.info(`${name}: kein "Rückgabe möglich bis" gefunden – Fallback Bestelldatum + ${RETURN_FALLBACK_DAYS} Tage = ${returnDeadline}`);
       }
-      if (expired || returnDeadline < today) { stats.fristAbgelaufen += 1; log.debug(`${name}: Rückgabefrist abgelaufen (${returnDeadline || 'laut Text'})`); continue; }
+      if (expired || returnDeadline < today) { stats.fristAbgelaufen += 1; log.info(`Aussortiert: ${name} – Rückgabefrist abgelaufen`, { orderId: o.orderId, bestelldatum: orderDate, frist: returnDeadline, quelle: returnSource, erkannterText: it.returnText || card.returnText || null, alsAbgelaufenMarkiert: !!expired }); continue; }
 
       const item = {
         orderId: o.orderId,
