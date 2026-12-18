@@ -149,7 +149,7 @@ function renderStatus() {
   if (running) {
     $('#status-text').textContent = `${s.phase === 'prices' ? 'Preise' : 'Bestellungen'}: ${s.text || '…'}`;
     const pct = s.total ? Math.round((s.done / s.total) * 100) : 5;
-    $('#status-bar').style.width = `${pct}%`;
+    $("#status-bar").style.transform = `scaleX(${pct / 100})`;
   }
   const err = $('#error');
   err.hidden = running || !s?.error || s.error.code === 'aborted';
