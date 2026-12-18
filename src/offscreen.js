@@ -1,0 +1,70 @@
+// Offscreen-Dokument: führt die eigentliche Prüfung aus (fetch + DOMParser, im Service Worker nicht verfügbar).
+// Kommuniziert ausschließlich per chrome.runtime-Nachrichten mit dem Service Worker.
+
+import { createLogger } from './lib/logger.js';
+import { createDom } from './lib/dom.js';
+import { createHttp, isFatal } from './lib/http.js';
+import { collectReturnableItems } from './lib/orders.js';
+import { checkItem } from './lib/prices.js';
+
+let controller = null;
+
+const send = (msg) => chrome.runtime.sendMessage({ source: 'offscreen', ...msg }).catch(() => {});
+const log = createLogger((entry) => send({ type: 'log', entry }));
+
+async function runScan(mode, settings) {
+  controller = new AbortController();
+  const signal = controller.signal;
+  const http = createHttp({ settings, signal, log });
+  const dom = createDom(log);
+  const progress = (p) => send({ type: 'progress', ...p });
+  const ctx = { http, dom, log, settings, signal, progress };
+
+  let error = null;
+  let items = [];
+  let checked = 0;
+  try {
+    log.info(`Prüfung gestartet (Modus: ${mode === 'orders' ? 'nur Bestellungen' : 'vollständig'})`);
+    items = await collectReturnableItems(ctx);
+    await send({ type: 'orders', items });
+
+    if (mode === 'full') {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        progress({ phase: 'prices', done: i, total: items.length, text: `Preis ${i + 1}/${items.length}: ${item.name.slice(0, 60)}` });
+        let result;
+        try {
+          result = await checkItem(item, ctx);
+        } catch (e) {
+          if (isFatal(e)) throw e;
+          log.error(`Preisprüfung fehlgeschlagen: ${e.message}`, { asin: item.asin });
+          result = { ...item, checkedAt: Date.now(), status: 'error', statusText: `Fehler: ${e.message}` };
+        }
+        checked += 1;
+        await send({ type: 'result', result });
+      }
+    }
+  } catch (e) {
+    error = { code: e.code || 'error', message: e.message };
+    (e.code === 'aborted' ? log.warn : log.error)(`Prüfung beendet: ${e.message}`);
+  } finally {
+    log.info(`Fertig: ${items.length} rückgabefähige Artikel, ${checked} Preise geprüft, ${http.count} Abrufe`);
+    await send({ type: 'done', mode, error, counts: { items: items.length, checked, requests: http.count } });
+    controller = null;
+  }
+}
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.target !== 'offscreen') return false;
+  if (msg.type === 'start') {
+    if (controller) { sendResponse({ ok: false, reason: 'running' }); return false; }
+    runScan(msg.mode, msg.settings);
+    sendResponse({ ok: true });
+  } else if (msg.type === 'cancel') {
+    controller?.abort();
+    sendResponse({ ok: true });
+  } else if (msg.type === 'ping') {
+    sendResponse({ ok: true, running: !!controller });
+  }
+  return false;
+});

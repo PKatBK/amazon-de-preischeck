@@ -1,0 +1,92 @@
+// Abrufe von amazon.de mit Session-Cookies, Pausen zwischen den Abrufen und Captcha-Erkennung.
+
+import { SELECTORS, TEXT } from './selectors.js';
+import { randInt } from './parse-utils.js';
+
+export class CaptchaError extends Error {
+  constructor(url) { super('Amazon zeigt ein Captcha – Prüfung abgebrochen. Bitte später erneut versuchen.'); this.code = 'captcha'; this.url = url; }
+}
+export class LoginError extends Error {
+  constructor(url) { super('Nicht bei amazon.de angemeldet – bitte im Browser einloggen und erneut prüfen.'); this.code = 'login'; this.url = url; }
+}
+export class BlockedError extends Error {
+  constructor(url, status) { super(`Amazon blockiert die Anfrage (HTTP ${status}) – Prüfung abgebrochen.`); this.code = 'blocked'; this.url = url; }
+}
+export class ScanAbortedError extends Error {
+  constructor() { super('Prüfung wurde abgebrochen.'); this.code = 'aborted'; }
+}
+
+/** Fehler, bei denen die gesamte Prüfung sofort beendet werden muss. */
+export const isFatal = (e) => e instanceof CaptchaError || e instanceof LoginError || e instanceof BlockedError || e instanceof ScanAbortedError;
+
+function sleep(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(new ScanAbortedError());
+    const t = setTimeout(resolve, ms);
+    signal?.addEventListener('abort', () => { clearTimeout(t); reject(new ScanAbortedError()); }, { once: true });
+  });
+}
+
+function looksLikeCaptcha(finalUrl, html, doc) {
+  if (TEXT.captchaUrl.test(finalUrl)) return true;
+  for (const sel of SELECTORS.captcha) {
+    try { if (doc.querySelector(sel)) return true; } catch { /* ignorieren */ }
+  }
+  // Die Roboterseite ist sehr klein – nur dort nach Texten suchen (vermeidet Fehlalarme).
+  return html.length < 20000 && TEXT.captchaText.some((re) => re.test(html));
+}
+
+export function createHttp({ settings, signal, log }) {
+  let last = 0;
+  let count = 0;
+
+  async function get(url, { allow404 = false, label = '' } = {}) {
+    if (last) {
+      const wait = last + randInt(settings.delayMinMs, settings.delayMaxMs) - Date.now();
+      if (wait > 0) await sleep(wait, signal);
+    }
+    if (signal?.aborted) throw new ScanAbortedError();
+    count += 1;
+    log.debug(`Abruf #${count}${label ? ` (${label})` : ''}: ${url}`);
+
+    let res;
+    try {
+      res = await fetch(url, {
+        credentials: 'include',
+        cache: 'no-store',
+        redirect: 'follow',
+        signal,
+        headers: { Accept: 'text/html,application/xhtml+xml,*/*;q=0.8', 'Accept-Language': 'de-DE,de;q=0.9' },
+      });
+    } catch (e) {
+      last = Date.now();
+      if (signal?.aborted) throw new ScanAbortedError();
+      throw new Error(`Netzwerkfehler bei ${url}: ${e.message}`);
+    }
+    const html = await res.text();
+    last = Date.now(); // Pause zählt ab Ende des Abrufs
+
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    if (looksLikeCaptcha(res.url, html, doc)) {
+      log.error('Captcha erkannt – breche ab', { url: res.url });
+      throw new CaptchaError(res.url);
+    }
+    if (TEXT.loginUrl.test(res.url)) {
+      log.error('Weiterleitung zur Anmeldung erkannt', { url: res.url });
+      throw new LoginError(res.url);
+    }
+    if (res.status === 503 || res.status === 429) throw new BlockedError(res.url, res.status);
+    if (res.status === 404 && allow404) {
+      log.warn(`Seite nicht gefunden (404): ${url}`);
+      return { status: 404, url: res.url, html, doc };
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status} bei ${url}`);
+
+    // Skripte/Styles entfernen, damit textContent nur sichtbaren Text liefert.
+    doc.querySelectorAll('script, style, noscript, template').forEach((n) => n.remove());
+    return { status: res.status, url: res.url, html, doc };
+  }
+
+  return { get, get count() { return count; } };
+}

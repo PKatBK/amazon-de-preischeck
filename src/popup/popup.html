@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <title>Preischeck</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header class="top">
+    <div class="brand">
+      <h1>Preischeck</h1>
+      <p id="summary" class="muted">Noch keine Prüfung durchgeführt.</p>
+    </div>
+    <div class="actions">
+      <button id="btn-orders" class="secondary" title="Stufe 1: nur Bestellungen auslesen, keine Preise abrufen">Nur Bestellungen lesen</button>
+      <button id="btn-check" class="primary">Jetzt prüfen</button>
+      <button id="btn-cancel" class="danger" hidden>Abbrechen</button>
+    </div>
+  </header>
+
+  <section id="status" class="status" hidden>
+    <div class="status-text" id="status-text"></div>
+    <div class="bar"><div class="bar-fill" id="status-bar"></div></div>
+  </section>
+  <div id="error" class="error" hidden></div>
+
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="results" class="active">Ergebnisse</button>
+    <button role="tab" data-tab="orders">Bestellungen</button>
+    <button role="tab" data-tab="log">Log <span id="log-badge" class="badge" hidden></span></button>
+    <button role="tab" data-tab="settings">Einstellungen</button>
+  </nav>
+
+  <main>
+    <section data-panel="results">
+      <div class="toolbar">
+        <label class="check"><input type="checkbox" id="show-all"> Auch Artikel unter der Mindestersparnis bzw. ohne Preis anzeigen</label>
+      </div>
+      <div class="table-wrap">
+        <table id="results-table">
+          <thead><tr>
+            <th>Artikel</th><th>Variante</th><th class="num">Bezahlt</th><th class="num">Günstigst neu</th>
+            <th class="num">Ersparnis</th><th class="num col-used">Gebraucht/WHD</th><th>Fristende</th><th>Verkäufer (urspr.)</th><th></th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="results-empty" class="empty" hidden></p>
+    </section>
+
+    <section data-panel="orders" hidden>
+      <p class="muted" id="orders-info"></p>
+      <div class="table-wrap">
+        <table id="orders-table">
+          <thead><tr>
+            <th>Bestellt</th><th>Artikel</th><th>ASIN</th><th>Variante</th><th class="num">Bezahlt</th><th>Verkäufer</th><th>Rückgabe bis</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+      <p id="orders-empty" class="empty" hidden>Noch keine Bestellungen ausgelesen. Klicke auf „Nur Bestellungen lesen“.</p>
+    </section>
+
+    <section data-panel="log" hidden>
+      <div class="toolbar">
+        <select id="log-filter">
+          <option value="all">Alle Einträge</option>
+          <option value="info">Info und höher</option>
+          <option value="warn">Nur Warnungen und Fehler</option>
+        </select>
+        <button id="btn-copy-log" class="secondary small">Kopieren</button>
+        <button id="btn-clear-log" class="secondary small">Leeren</button>
+      </div>
+      <ol id="log-list" class="log"></ol>
+    </section>
+
+    <section data-panel="settings" hidden>
+      <form id="settings-form" class="settings">
+        <label>Mindestersparnis (€)
+          <input type="number" name="minSavings" min="0" step="0.5">
+        </label>
+        <label>Bestellungen der letzten … Tage (max. 90)
+          <input type="number" name="lookbackDays" min="1" max="90" step="1">
+        </label>
+        <label>Pause zwischen Abrufen: von … Sekunden (min. 3)
+          <input type="number" name="delayMinS" min="3" max="60" step="0.5">
+        </label>
+        <label>… bis … Sekunden
+          <input type="number" name="delayMaxS" min="3" max="120" step="0.5">
+        </label>
+        <label>Seiten „Weitere Angebote“ je Artikel
+          <input type="number" name="offersMaxPages" min="1" max="5" step="1">
+        </label>
+        <label class="check"><input type="checkbox" name="showUsedColumn"> Spalte „Gebraucht / Amazon Warehouse“ anzeigen</label>
+        <label class="check"><input type="checkbox" name="dailyCheck"> Täglich automatisch prüfen und benachrichtigen</label>
+        <label>Uhrzeit der täglichen Prüfung (ca., Stunde 0–23)
+          <input type="number" name="dailyCheckHour" min="0" max="23" step="1">
+        </label>
+        <label class="check"><input type="checkbox" name="notifyOnManual"> Auch bei manueller Prüfung benachrichtigen</label>
+        <div class="form-actions">
+          <button type="submit" class="primary">Speichern</button>
+          <span id="settings-saved" class="muted" hidden>Gespeichert.</span>
+        </div>
+        <hr>
+        <button type="button" id="btn-clear-data" class="secondary small">Gespeicherte Bestellungen und Ergebnisse löschen</button>
+        <p class="muted small">Alle Daten liegen ausschließlich lokal in <code>chrome.storage.local</code>. Es werden keine externen Server kontaktiert – nur amazon.de.</p>
+      </form>
+    </section>
+  </main>
+
+  <script type="module" src="popup.js"></script>
+</body>
+</html>

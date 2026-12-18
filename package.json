@@ -1,0 +1,9 @@
+{
+  "name": "amazon-de-preischeck",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Chrome-Erweiterung: amazon.de-Bestellungen auf gesunkene Preise prüfen",
+  "scripts": { "test": "node --test test/*.test.mjs" },
+  "license": "MIT"
+}
